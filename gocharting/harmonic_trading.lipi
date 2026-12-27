@@ -1,0 +1,1675 @@
+//@lipi=2
+// Harmonic Trading (Volume Two) - patterns, Harmonic Impulse Waves, BAMM and RSI BAMM
+// Source method: S. M. Carney, Harmonic Trading: Volume Two. See docs/SPECIFICATION.md.
+// Non-repainting: all state changes happen on closed bars only. Not financial advice.
+indicator("Harmonic Trading V2 - Carney", shorttitle="HT2", overlay=true, max_lines_count=500, max_labels_count=500, max_boxes_count=100)
+
+// ---------------------------------------------------------------- Inputs
+leftLen = input.int(5, "Pivot bars left", minval=2, maxval=50, group="Swings")
+rightLen = input.int(5, "Pivot bars right (confirmation delay)", minval=2, maxval=50, group="Swings")
+atrLen = input.int(14, "ATR length", minval=1, maxval=200, group="Swings")
+atrMult = input.float(1.0, "Minimum swing (x ATR)", minval=0.0, step=0.25, group="Swings")
+minPct = input.float(0.0, "Minimum swing (% of price)", minval=0.0, step=0.1, group="Swings")
+minBars = input.int(3, "Minimum bars between pivots", minval=1, maxval=100, group="Swings")
+maxSpan = input.int(300, "Maximum bars across one pattern", minval=10, maxval=5000, group="Swings")
+maxWait = input.int(150, "Maximum bars to wait for completion", minval=5, maxval=2000, group="Swings")
+lookback = input.int(5000, "Detection lookback (bars)", minval=100, maxval=50000, group="Swings")
+majorLen = input.int(20, "Trend pivot length (major swings)", minval=3, maxval=100, group="Swings")
+
+tol = input.float(0.03, "Fibonacci tolerance (ratio units)", minval=0.0, maxval=0.1, step=0.01, group="Fibonacci")
+strictFiveO = input.bool(true, "5-0: no tolerance (as the book requires)", group="Fibonacci")
+needOrigin = input.bool(true, "5-0 and impulse waves: origin 0 must be beyond A", group="Fibonacci")
+
+onFiveO = input.bool(true, "5-0", group="Patterns")
+onRecip = input.bool(true, "Reciprocal AB=CD", group="Patterns")
+recipNeedsTrend = input.bool(true, "Reciprocal AB=CD only with the trend", group="Patterns")
+onAbcd = input.bool(true, "AB=CD", group="Patterns")
+onBat = input.bool(true, "Bat (ratios from Vol 2 figures 5.1 and 5.5)", group="Patterns")
+onAltBat = input.bool(true, "Alternate Bat", group="Patterns")
+onHiw = input.bool(true, "Extreme Harmonic Impulse Waves", group="Patterns")
+onFailWave = input.bool(false, "Simple 1.13 failed wave", group="Patterns")
+
+onStd = input.bool(false, "Enable Volume One patterns (UNVERIFIED)", group="Volume One module")
+gartB = input.float(0.618, "Gartley B", step=0.001, group="Volume One module")
+gartD = input.float(0.786, "Gartley D (XA)", step=0.001, group="Volume One module")
+gartBcMin = input.float(1.13, "Gartley BC min", step=0.01, group="Volume One module")
+gartBcMax = input.float(1.618, "Gartley BC max", step=0.01, group="Volume One module")
+flyB = input.float(0.786, "Butterfly B", step=0.001, group="Volume One module")
+flyD = input.float(1.27, "Butterfly D (XA)", step=0.001, group="Volume One module")
+flyBcMin = input.float(1.618, "Butterfly BC min", step=0.01, group="Volume One module")
+flyBcMax = input.float(2.24, "Butterfly BC max", step=0.01, group="Volume One module")
+crabBMin = input.float(0.382, "Crab B min", step=0.001, group="Volume One module")
+crabBMax = input.float(0.618, "Crab B max", step=0.001, group="Volume One module")
+crabD = input.float(1.618, "Crab / Deep Crab D (XA)", step=0.001, group="Volume One module")
+crabBcMin = input.float(2.24, "Crab BC min", step=0.01, group="Volume One module")
+crabBcMax = input.float(3.618, "Crab BC max", step=0.01, group="Volume One module")
+deepB = input.float(0.886, "Deep Crab B", step=0.001, group="Volume One module")
+
+approachAtr = input.float(0.5, "PRZ approaching distance (x ATR)", minval=0.0, step=0.1, group="Signals")
+failAtr = input.float(0.1, "Violation buffer beyond PRZ (x ATR)", minval=0.0, step=0.05, group="Signals")
+fullTest = input.bool(true, "Price confirmation needs the entire PRZ tested", group="Signals")
+onBamm = input.bool(true, "BAMM and AB=CD BAMM", group="Signals")
+bammOnClose = input.bool(true, "BAMM trigger needs a close beyond B", group="Signals")
+
+onRsiBamm = input.bool(true, "RSI BAMM", group="RSI BAMM")
+rsiLen = input.int(14, "RSI period", minval=2, maxval=100, group="RSI BAMM")
+rsiOB = input.float(70.0, "Overbought", minval=50.0, maxval=99.0, group="RSI BAMM")
+rsiOS = input.float(30.0, "Oversold", minval=1.0, maxval=50.0, group="RSI BAMM")
+rsiMid = input.float(50.0, "Midpoint", minval=1.0, maxval=99.0, group="RSI BAMM")
+complexBars = input.int(3, "Complex structure: minimum bars in extreme", minval=2, maxval=50, group="RSI BAMM")
+rsiSwing = input.float(1.0, "Complex structure: minimum RSI rebound (points)", minval=0.1, step=0.5, group="RSI BAMM")
+impulseBars = input.int(4, "Final retest: maximum bars in extreme", minval=1, maxval=20, group="RSI BAMM")
+retestTol = input.float(0.0, "Final retest: tolerance short of the limit (points)", minval=0.0, step=0.5, group="RSI BAMM")
+trendBreakBars = input.int(3, "Trendline fallback: bars for short-term break", minval=1, maxval=20, group="RSI BAMM")
+rsiMaxWait = input.int(150, "Maximum bars per RSI BAMM phase", minval=10, maxval=2000, group="RSI BAMM")
+
+wFib = input.int(30, "Valid Fibonacci structure", minval=0, maxval=100, group="Confluence score")
+wTight = input.int(10, "Several measurements converge", minval=0, maxval=100, group="Confluence score")
+wTrend = input.int(15, "Aligned with trend", minval=0, maxval=100, group="Confluence score")
+wHiw = input.int(10, "Impulse wave confirms", minval=0, maxval=100, group="Confluence score")
+wRecip = input.int(10, "Reciprocal AB=CD converges", minval=0, maxval=100, group="Confluence score")
+wBamm = input.int(5, "BAMM triggered", minval=0, maxval=100, group="Confluence score")
+wRsi = input.int(20, "RSI BAMM confirmed", minval=0, maxval=100, group="Confluence score")
+wReject = input.int(10, "Price rejects the PRZ", minval=0, maxval=100, group="Confluence score")
+wSmall = input.int(5, "Smaller ab=cd inside CD", minval=0, maxval=100, group="Confluence score")
+
+alertBull = input.bool(true, "Bullish alerts", group="Alerts")
+alertBear = input.bool(true, "Bearish alerts", group="Alerts")
+alertEarly = input.bool(false, "Alert developing patterns and approaching PRZ", group="Alerts")
+alertConfirmedOnly = input.bool(false, "Alert confirmed signals only", group="Alerts")
+minScore = input.int(0, "Minimum confluence score to alert", minval=0, maxval=100, group="Alerts")
+chartUrl = input.string("", "Chart URL added to alerts (optional)", group="Alerts")
+
+showNames = input.bool(true, "Pattern names", group="Display")
+showRatios = input.bool(true, "Fibonacci ratios", group="Display")
+showSwings = input.bool(true, "Swing point letters", group="Display")
+showPrz = input.bool(true, "PRZ zones", group="Display")
+showBamm = input.bool(true, "BAMM levels and markers", group="Display")
+showRsiLv = input.bool(true, "RSI BAMM levels and markers", group="Display")
+showFailed = input.bool(true, "Failed patterns", group="Display")
+showDeveloping = input.bool(true, "Developing and provisional patterns", group="Display")
+showMarks = input.bool(true, "Signal markers", group="Display")
+showPanel = input.bool(true, "Information panel", group="Display")
+maxDrawn = input.int(6, "Maximum patterns drawn", minval=1, maxval=20, group="Display")
+
+// ---------------------------------------------------------------- Series (run on every bar)
+atrRaw = talib.atr(atrLen)
+atr = nz(atrRaw, high - low)
+rsi = talib.rsi(close, rsiLen)
+float prevHigh = nz(high[1], high)
+float prevLow = nz(low[1], low)
+
+// ---------------------------------------------------------------- Types
+// Kinds: 1 5-0, 2 Reciprocal AB=CD, 3 AB=CD, 4 Bat, 5 Alternate Bat, 6 Gartley,
+//        7 Butterfly, 8 Crab, 9 Deep Crab, 10 Impulse Wave, 11 1.13 failed wave
+// Stages: 1 validated (D pending), 2 approaching, 3 PRZ entered, 4 PRZ fully tested,
+//         5 price confirmed, 6 violated, 7 invalidated or expired
+type Pivot {
+    int bar
+    int stamp
+    float price
+    int dir
+}
+
+// Prices inside a Pattern are stored in "u space": u = dir * price, so that for both
+// directions the PRZ lies below the anchor. price = dir * u.
+type Pattern {
+    int kind
+    int dir
+    int stage
+    string uid
+    int n
+    int ob
+    int xb
+    int ab
+    int bb
+    int cb
+    float op
+    float xp
+    float ap
+    float bp
+    float cp
+    float near
+    float far
+    float anchor
+    float dExt
+    int dBar
+    int born
+    int doneBar
+    float r1
+    float r2
+    float r3
+    bool trendOk
+    int trendAt
+    bool bamm
+    bool bammDone
+    float bammTarget
+    bool rsiOk
+    bool hiwOk
+    bool recipOk
+    bool smallOk
+    bool rejectOk
+    bool at886
+    bool wasTested
+    int score
+}
+
+type RsiState {
+    int dir
+    int stage
+    int zoneBars
+    int troughs
+    float minRsi
+    float legLow
+    float legPeak
+    bool falling
+    float extreme
+    int extremeBar
+    int extremeStamp
+    float trigLevel
+    int trigBar
+    float ext
+    float reactHigh
+    int reactBar
+    float hlPrice
+    int hlBar
+    bool midDone
+    bool broke
+    bool inRetest
+    int retestBars
+    bool retested
+    float retestMin
+    float finalExt
+    float level
+    float stopLevel
+    int since
+    bool lowTested
+    bool patternOk
+    int confBar
+    float accPeak
+    float accDip
+    bool accArmed
+    string status
+}
+
+type Flags {
+    bool buy
+    bool sell
+    bool bammUp
+    bool bammDown
+    bool trigBull
+    bool trigBear
+    bool confBull
+    bool confBear
+    bool doneBull
+    bool doneBear
+    bool fail
+}
+
+// ---------------------------------------------------------------- State
+static array<Pivot> zz = array.new<Pivot>(0)
+static array<Pivot> minor = array.new<Pivot>(0)
+static array<float> majHighs = array.new<float>(0)
+static array<float> majLows = array.new<float>(0)
+static array<Pattern> pats = array.new<Pattern>(0)
+static int trend = 0
+static RsiState bullRsi = RsiState.new(dir=1, stage=0, status="Waiting")
+static RsiState bearRsi = RsiState.new(dir=-1, stage=0, status="Waiting")
+array<string> events = array.new<string>(0)
+Flags flags = Flags.new(false, false, false, false, false, false, false, false, false, false, false)
+
+// ---------------------------------------------------------------- Text helpers
+func num(float v) => na(v) ? "null" : str.tostring(v, "#.########")
+
+func px(float v) => na(v) ? "-" : str.tostring(v, "#.########")
+
+func rt(float v) => na(v) ? "-" : str.tostring(v, "#.###")
+
+func kindName(int k) {
+    string s = "Pattern"
+    if k == 1 {
+        s := "5-0"
+    } else if k == 2 {
+        s := "Reciprocal AB=CD"
+    } else if k == 3 {
+        s := "AB=CD"
+    } else if k == 4 {
+        s := "Bat"
+    } else if k == 5 {
+        s := "Alternate Bat"
+    } else if k == 6 {
+        s := "Gartley"
+    } else if k == 7 {
+        s := "Butterfly"
+    } else if k == 8 {
+        s := "Crab"
+    } else if k == 9 {
+        s := "Deep Crab"
+    } else if k == 10 {
+        s := "Harmonic Impulse Wave"
+    } else if k == 11 {
+        s := "1.13 Failed Wave"
+    }
+    return s
+}
+
+func sideName(int d) => d == 1 ? "Bullish" : "Bearish"
+
+func trendName(int t) => t == 1 ? "Bullish" : t == -1 ? "Bearish" : "Neutral"
+
+func stageName(int s) {
+    string t = "Developing"
+    if s == 1 {
+        t := "Structure valid, D pending"
+    } else if s == 2 {
+        t := "PRZ approaching"
+    } else if s == 3 {
+        t := "PRZ entered"
+    } else if s == 4 {
+        t := "PRZ complete"
+    } else if s == 5 {
+        t := "Price confirmed"
+    } else if s == 6 {
+        t := "Failed (PRZ violated)"
+    } else if s == 7 {
+        t := "Invalidated"
+    }
+    return t
+}
+
+func ratioText(Pattern p) {
+    string s = ""
+    if p.kind == 1 {
+        s := "XA ext " + rt(p.r1) + ", BC ext " + rt(p.r2) + ", BC retr 0.50"
+    } else if p.kind == 2 {
+        s := "BC ext " + rt(p.r2) + ", reciprocal " + rt(p.r3)
+    } else if p.kind == 3 {
+        s := "C retr " + rt(p.r2) + ", BC proj " + rt(p.r3)
+    } else if p.kind == 10 {
+        s := "XA ext " + rt(p.r1) + ", zone 1.618-2.24"
+    } else if p.kind == 11 {
+        s := "XA ext 1.13"
+    } else {
+        s := "B " + rt(p.r1) + ", C " + rt(p.r2) + ", BC proj " + rt(p.r3)
+    }
+    return s
+}
+
+func priceLo(Pattern p) => math.min(p.dir * p.near, p.dir * p.far)
+
+func priceHi(Pattern p) => math.max(p.dir * p.near, p.dir * p.far)
+
+// ---------------------------------------------------------------- Swing engine
+// Zigzag of confirmed pivots. A same-type, more extreme pivot replaces the latest one.
+// Patterns copy the values they use, so a pattern never moves afterwards.
+func addPivot(array<Pivot> arr, int bar, int stamp, float price, int dir, float minMove, int gap, int cap) {
+    int n = array.length(arr)
+    bool changed = false
+    if n == 0 {
+        array.push(arr, Pivot.new(bar, stamp, price, dir))
+        changed := true
+    } else {
+        Pivot last = array.get(arr, n - 1)
+        if last.dir == dir {
+            if dir * (price - last.price) > 0 {
+                array.set(arr, n - 1, Pivot.new(bar, stamp, price, dir))
+                changed := true
+            }
+        } else if dir * (price - last.price) >= minMove and bar - last.bar >= gap {
+            array.push(arr, Pivot.new(bar, stamp, price, dir))
+            changed := true
+        }
+    }
+    if array.length(arr) > cap {
+        array.shift(arr)
+    }
+    return changed
+}
+
+// ---------------------------------------------------------------- Pattern construction
+func blank(int kind, int dir) {
+    Pattern p = Pattern.new()
+    p.kind := kind
+    p.dir := dir
+    p.stage := 1
+    p.uid := ""
+    p.n := 0
+    p.bamm := false
+    p.bammDone := false
+    p.rsiOk := false
+    p.hiwOk := false
+    p.recipOk := false
+    p.smallOk := false
+    p.rejectOk := false
+    p.at886 := false
+    p.wasTested := false
+    p.trendOk := false
+    p.trendAt := 0
+    p.score := 0
+    return p
+}
+
+func nearestOf(float v, float a, float b, float c, float d, float e) {
+    float best = a
+    if math.abs(v - b) < math.abs(v - best) {
+        best := b
+    }
+    if math.abs(v - c) < math.abs(v - best) {
+        best := c
+    }
+    if math.abs(v - d) < math.abs(v - best) {
+        best := d
+    }
+    if math.abs(v - e) < math.abs(v - best) {
+        best := e
+    }
+    return best
+}
+
+func within(float v, float lo, float hi, float slack) => v >= lo - slack and v <= hi + slack
+
+// XABCD retracement / extension patterns that share one shape.
+// bLo..bHi = B retracement of XA, dXa = D as a multiple of XA measured from A,
+// bcLo..bcHi = allowed BC projection at D.
+func tryXabc(int kind, array<Pivot> arr, float bLo, float bHi, float dXa, float bcLo, float bcHi, float slack) {
+    Pattern p = blank(kind, 1)
+    p.stage := 0
+    int n = array.length(arr)
+    if n >= 4 {
+        Pivot x = array.get(arr, n - 4)
+        Pivot a = array.get(arr, n - 3)
+        Pivot b = array.get(arr, n - 2)
+        Pivot c = array.get(arr, n - 1)
+        int d = c.dir
+        float xa = d * (a.price - x.price)
+        float ab = d * (a.price - b.price)
+        float bc = d * (c.price - b.price)
+        if xa > 0 and ab > 0 and bc > 0 {
+            float bR = ab / xa
+            float cR = bc / ab
+            float dU = d * a.price - dXa * xa
+            float proj = (d * c.price - dU) / bc
+            if within(bR, bLo, bHi, 0.0) and within(cR, 0.382, 0.886, slack) and within(proj, bcLo, bcHi, slack) {
+                float bcRatio = nearestOf(proj, bcLo, bcHi, math.max(bcLo, math.min(bcHi, 2.0)), math.max(bcLo, math.min(bcHi, 2.618)), math.max(bcLo, math.min(bcHi, 3.14)))
+                // Alternate Bat: 1.13 XA is the limit of the zone, so the BC projection used is
+                // the largest harmonic ratio that does not reach beyond it.
+                if kind == 5 {
+                    bcRatio := 2.0
+                    if proj + slack >= 2.24 {
+                        bcRatio := 2.24
+                    }
+                    if proj + slack >= 2.618 {
+                        bcRatio := 2.618
+                    }
+                    if proj + slack >= 3.14 {
+                        bcRatio := 3.14
+                    }
+                    if proj + slack >= 3.618 {
+                        bcRatio := 3.618
+                    }
+                }
+                float bcU = d * c.price - bcRatio * bc
+                float lo = math.min(dU, bcU)
+                float hi = math.max(dU, bcU)
+                // Alternate Bat: 0.886 XA is the minimum completion level.
+                if kind == 5 {
+                    hi := math.min(hi, d * a.price - 0.886 * xa)
+                }
+                p := blank(kind, d)
+                p.n := 4
+                p.xb := x.bar
+                p.ab := a.bar
+                p.bb := b.bar
+                p.cb := c.bar
+                p.xp := x.price
+                p.ap := a.price
+                p.bp := b.price
+                p.cp := c.price
+                p.near := hi
+                p.far := lo
+                p.anchor := d * c.price
+                p.r1 := bR
+                p.r2 := cR
+                p.r3 := proj
+                p.uid := str.tostring(kind, "#") + ":" + str.tostring(d, "#") + ":" + str.tostring(x.stamp, "#") + ":" + str.tostring(a.stamp, "#") + ":" + str.tostring(b.stamp, "#")
+                if kind == 4 {
+                    p.bammTarget := d * (d * a.price - 0.886 * xa)
+                }
+            }
+        }
+    }
+    return p
+}
+
+func tryFiveO(array<Pivot> arr, float slack, bool origin) {
+    Pattern p = blank(1, 1)
+    p.stage := 0
+    int n = array.length(arr)
+    if n >= 5 {
+        Pivot o = array.get(arr, n - 5)
+        Pivot x = array.get(arr, n - 4)
+        Pivot a = array.get(arr, n - 3)
+        Pivot b = array.get(arr, n - 2)
+        Pivot c = array.get(arr, n - 1)
+        int d = c.dir
+        float xa = d * (a.price - x.price)
+        float ab = d * (a.price - b.price)
+        float bc = d * (c.price - b.price)
+        bool originOk = true
+        if origin {
+            originOk := d * (o.price - a.price) > 0
+        }
+        if xa > 0 and ab > 0 and bc > 0 and originOk {
+            float xaExt = ab / xa
+            float bcExt = bc / ab
+            if within(xaExt, 1.13, 1.618, slack) and within(bcExt, 1.618, 2.24, slack) {
+                float half = d * c.price - 0.5 * bc
+                float recip = d * c.price - ab
+                p := blank(1, d)
+                p.n := 5
+                p.ob := o.bar
+                p.xb := x.bar
+                p.ab := a.bar
+                p.bb := b.bar
+                p.cb := c.bar
+                p.op := o.price
+                p.xp := x.price
+                p.ap := a.price
+                p.bp := b.price
+                p.cp := c.price
+                p.near := math.max(half, recip)
+                p.far := math.min(half, recip)
+                p.anchor := d * c.price
+                p.r1 := xaExt
+                p.r2 := bcExt
+                p.r3 := 0.5
+                p.uid := "1:" + str.tostring(d, "#") + ":" + str.tostring(x.stamp, "#") + ":" + str.tostring(a.stamp, "#") + ":" + str.tostring(b.stamp, "#")
+            }
+        }
+    }
+    return p
+}
+
+// Three-point structures: AB=CD (C retraces AB) and Reciprocal AB=CD (BC extends AB).
+func tryLegs(int kind, array<Pivot> arr, float slack) {
+    Pattern p = blank(kind, 1)
+    p.stage := 0
+    int n = array.length(arr)
+    if n >= 3 {
+        Pivot a = array.get(arr, n - 3)
+        Pivot b = array.get(arr, n - 2)
+        Pivot c = array.get(arr, n - 1)
+        int d = c.dir
+        float ab = d * (a.price - b.price)
+        float bc = d * (c.price - b.price)
+        if ab > 0 and bc > 0 {
+            float cR = bc / ab
+            bool ok = false
+            float comp = na
+            float ratio3 = na
+            float equal = d * c.price - ab
+            if kind == 3 and within(cR, 0.382, 0.886, slack) {
+                ok := true
+                float proj = ab / bc
+                float nr = nearestOf(proj, 1.13, 1.27, 1.618, 2.0, 2.618)
+                if math.abs(nr - proj) > math.abs(1.414 - proj) {
+                    nr := 1.414
+                }
+                comp := d * c.price - nr * bc
+                ratio3 := proj
+            }
+            if kind == 2 and within(cR, 1.13, 3.618, slack) {
+                ok := true
+                float rec = ab / bc
+                float rr = nearestOf(rec, 0.382, 0.618, 0.707, 0.786, 0.886)
+                if math.abs(0.5 - rec) < math.abs(rr - rec) {
+                    rr := 0.5
+                }
+                // A 3.618 projection implies a reciprocal below 0.382: use the measured value.
+                if rec < 0.382 - slack {
+                    rr := rec
+                }
+                comp := d * c.price - rr * bc
+                ratio3 := rr
+            }
+            if ok {
+                p := blank(kind, d)
+                p.n := 3
+                p.ab := a.bar
+                p.bb := b.bar
+                p.cb := c.bar
+                p.ap := a.price
+                p.bp := b.price
+                p.cp := c.price
+                p.near := math.max(equal, comp)
+                p.far := math.min(equal, comp)
+                p.anchor := d * c.price
+                p.r2 := cR
+                p.r3 := ratio3
+                p.uid := str.tostring(kind, "#") + ":" + str.tostring(d, "#") + ":" + str.tostring(a.stamp, "#") + ":" + str.tostring(b.stamp, "#")
+                if kind == 3 {
+                    p.bammTarget := d * equal
+                }
+            }
+        }
+    }
+    return p
+}
+
+// Extreme Harmonic Impulse Wave: pivots 0, X, A, B are confirmed; the C zone is projected.
+// The trade direction is that of the reversal expected at C.
+func tryImpulse(array<Pivot> arr, float slack, bool origin) {
+    Pattern p = blank(10, 1)
+    p.stage := 0
+    int n = array.length(arr)
+    if n >= 4 {
+        Pivot o = array.get(arr, n - 4)
+        Pivot x = array.get(arr, n - 3)
+        Pivot a = array.get(arr, n - 2)
+        Pivot b = array.get(arr, n - 1)
+        int h = b.dir
+        int d = -h
+        float xa = d * (a.price - x.price)
+        float ab = d * (a.price - b.price)
+        bool originOk = true
+        if origin {
+            originOk := d * (o.price - a.price) > 0
+        }
+        if xa > 0 and ab > 0 and originOk {
+            float xaExt = ab / xa
+            if within(xaExt, 1.13, 1.618, slack) {
+                float span = a.price - b.price
+                float first = b.price + 1.618 * span
+                float last = b.price + 2.24 * span
+                float retr = b.price + 0.886 * (o.price - b.price)
+                p := blank(10, h)
+                p.n := 4
+                p.ob := o.bar
+                p.xb := x.bar
+                p.ab := a.bar
+                p.bb := b.bar
+                p.cb := b.bar
+                p.op := o.price
+                p.xp := x.price
+                p.ap := a.price
+                p.bp := b.price
+                p.cp := b.price
+                p.near := h * first
+                p.far := h * last
+                p.anchor := h * b.price
+                p.r1 := xaExt
+                p.at886 := h * retr <= h * first + slack * math.abs(span) and h * retr >= h * last - slack * math.abs(span)
+                p.uid := "10:" + str.tostring(h, "#") + ":" + str.tostring(x.stamp, "#") + ":" + str.tostring(a.stamp, "#") + ":" + str.tostring(b.stamp, "#")
+            }
+        }
+    }
+    return p
+}
+
+func tryFailedWave(array<Pivot> arr) {
+    Pattern p = blank(11, 1)
+    p.stage := 0
+    int n = array.length(arr)
+    if n >= 3 {
+        Pivot o = array.get(arr, n - 3)
+        Pivot x = array.get(arr, n - 2)
+        Pivot a = array.get(arr, n - 1)
+        int h = a.dir
+        if h * (o.price - a.price) > 0 and h * (a.price - x.price) > 0 {
+            float level = a.price + 1.13 * (x.price - a.price)
+            p := blank(11, h)
+            p.n := 3
+            p.xb := o.bar
+            p.ab := x.bar
+            p.bb := a.bar
+            p.cb := a.bar
+            p.xp := o.price
+            p.ap := x.price
+            p.bp := a.price
+            p.cp := a.price
+            p.near := h * level
+            p.far := h * level
+            p.anchor := h * a.price
+            p.r1 := 1.13
+            p.uid := "11:" + str.tostring(h, "#") + ":" + str.tostring(x.stamp, "#") + ":" + str.tostring(a.stamp, "#")
+        }
+    }
+    return p
+}
+
+// ---------------------------------------------------------------- Scoring and events
+func scoreOf(Pattern p, float atrNow) {
+    int s = wFib
+    if p.far < p.near and p.near - p.far <= atrNow {
+        s += wTight
+    }
+    if p.trendOk {
+        s += wTrend
+    }
+    if p.hiwOk {
+        s += wHiw
+    }
+    if p.recipOk {
+        s += wRecip
+    }
+    if p.bamm {
+        s += wBamm
+    }
+    if p.rsiOk {
+        s += wRsi
+    }
+    if p.rejectOk {
+        s += wReject
+    }
+    if p.smallOk {
+        s += wSmall
+    }
+    return math.min(s, 100)
+}
+
+func factorText(Pattern p, float atrNow) {
+    string s = "Fib " + str.tostring(wFib, "#")
+    if p.far < p.near and p.near - p.far <= atrNow {
+        s += ", Converge " + str.tostring(wTight, "#")
+    }
+    if p.trendOk {
+        s += ", Trend " + str.tostring(wTrend, "#")
+    }
+    if p.hiwOk {
+        s += ", Impulse " + str.tostring(wHiw, "#")
+    }
+    if p.recipOk {
+        s += ", Reciprocal " + str.tostring(wRecip, "#")
+    }
+    if p.bamm {
+        s += ", BAMM " + str.tostring(wBamm, "#")
+    }
+    if p.rsiOk {
+        s += ", RSI BAMM " + str.tostring(wRsi, "#")
+    }
+    if p.rejectOk {
+        s += ", Rejection " + str.tostring(wReject, "#")
+    }
+    if p.smallOk {
+        s += ", ab=cd " + str.tostring(wSmall, "#")
+    }
+    return s
+}
+
+func wanted(int d, bool early, bool confirmedKind, int score) {
+    bool ok = d == 1 ? alertBull : alertBear
+    if early and not alertEarly {
+        ok := false
+    }
+    if alertConfirmedOnly and not confirmedKind {
+        ok := false
+    }
+    if score < minScore {
+        ok := false
+    }
+    return ok
+}
+
+func patternEvent(array<string> out, Pattern p, string code, int side, bool confirmed, float target, float atrNow, int trendNow, string rsiText) {
+    bool early = code == "developing" or code == "approaching"
+    if wanted(side, early, confirmed, p.score) {
+        string title = kindName(p.kind)
+        if code == "bamm_trigger" or code == "bamm_target" {
+            title += " BAMM"
+        }
+        string s = '{"id":"' + p.uid + ":" + code + '","event":"' + code + '","pattern":"' + title + '","category":"' + (p.kind == 10 or p.kind == 11 ? "impulse" : p.kind == 1 ? "5-0" : p.kind == 2 ? "reciprocal" : p.kind == 3 ? "abcd" : p.kind == 4 ? "bat" : p.kind == 5 ? "altbat" : "vol1") + '"'
+        s += ',"direction":"' + sideName(side) + '","status":"' + stageName(p.stage) + '","trend":"' + trendName(trendNow) + '"'
+        s += ',"prz_low":' + num(priceLo(p)) + ',"prz_high":' + num(priceHi(p)) + ',"ratios":"' + ratioText(p) + '"'
+        s += ',"score":' + str.tostring(p.score, "#") + ',"factors":"' + factorText(p, atrNow) + '"'
+        s += ',"rsi_bamm":"' + rsiText + '","bamm":' + (p.bamm ? "true" : "false")
+        s += ',"c":' + num(p.cp) + ',"d":' + (p.stage >= 3 and p.stage <= 6 ? num(p.dir * p.dExt) : "null")
+        s += ',"target":' + num(target) + ',"confirmed":' + (confirmed ? "true" : "false") + "}"
+        array.push(out, s)
+    }
+}
+
+// ---------------------------------------------------------------- Registration
+// Adds a candidate, or refreshes the pending one that has the same X, A, B (C moved).
+func register(array<Pattern> arr, Pattern p, int now, int trendNow) {
+    int slot = -1
+    bool locked = false
+    int i = 0
+    while i < array.length(arr) {
+        Pattern q = array.get(arr, i)
+        if q.uid == p.uid {
+            if q.stage <= 2 or (q.stage == 7 and q.cb != p.cb) {
+                slot := i
+            } else {
+                locked := true
+            }
+        }
+        i += 1
+    }
+    bool added = false
+    if not locked {
+        p.born := now
+        p.trendOk := trendNow == p.dir
+        p.trendAt := trendNow
+        if slot >= 0 {
+            array.set(arr, slot, p)
+        } else {
+            array.push(arr, p)
+            added := true
+        }
+    }
+    return added
+}
+
+// ---------------------------------------------------------------- RSI BAMM helpers
+// All values are mirrored for the bearish case so one state machine serves both:
+// r = RSI or 100 - RSI, and prices are multiplied by dir.
+func rsiReset(RsiState s, string why) {
+    s.stage := 0
+    s.status := why
+    s.zoneBars := 0
+    s.troughs := 0
+    s.midDone := false
+    s.broke := false
+    s.inRetest := false
+    s.retested := false
+    s.lowTested := false
+    s.patternOk := false
+    s.accArmed := false
+}
+
+func rsiStartZone(RsiState s, float r, float loU, int now, int stamp, bool keepExtreme) {
+    s.stage := 1
+    s.status := "1: RSI in extreme zone"
+    s.zoneBars := 1
+    s.troughs := 0
+    s.minRsi := keepExtreme ? math.min(r, s.minRsi) : r
+    s.legLow := r
+    s.legPeak := r
+    s.falling := true
+    s.midDone := false
+    s.broke := false
+    s.inRetest := false
+    s.retested := false
+    s.lowTested := false
+    s.patternOk := false
+    s.since := now
+    bool take = true
+    if keepExtreme {
+        take := loU < s.extreme
+    }
+    if take {
+        s.extreme := loU
+        s.extremeBar := now
+        s.extremeStamp := stamp
+    }
+}
+
+// Counts W-shaped turns of RSI while it stays inside the extreme zone.
+func rsiTrack(RsiState s, float r, float swingMin) {
+    if s.falling {
+        if r < s.legLow {
+            s.legLow := r
+        } else if r - s.legLow >= swingMin {
+            s.troughs += 1
+            s.falling := false
+            s.legPeak := r
+        }
+    } else {
+        if r > s.legPeak {
+            s.legPeak := r
+        } else if s.legPeak - r >= swingMin {
+            s.falling := true
+            s.legLow := r
+        }
+    }
+    s.minRsi := math.min(s.minRsi, r)
+}
+
+// Looks for a completed harmonic pattern that converges with the confirmation level.
+// Returns 0 none, 1 retracement pattern (may complete before the extension), 2 extension pattern.
+func converge(array<Pattern> arr, int side, float level, float slack, int since) {
+    int found = 0
+    for p in arr {
+        bool usable = p.kind == 1 or p.kind == 4 or p.kind == 5 or p.kind == 6 or p.kind == 7 or p.kind == 8 or p.kind == 9
+        if usable and p.dir == side and (p.stage == 4 or p.stage == 5) and p.doneBar >= since {
+            bool early = p.kind == 1 or p.kind == 4 or p.kind == 6
+            if early {
+                found := 1
+            } else if level <= p.near + slack and level >= p.far - slack {
+                found := 2
+            }
+        }
+    }
+    return found
+}
+
+func markConfluence(array<Pattern> arr, int side, int since, float atrNow) {
+    for p in arr {
+        if p.dir == side and (p.stage == 4 or p.stage == 5) and p.doneBar >= since and p.kind != 2 and p.kind != 3 and p.kind < 10 {
+            p.rsiOk := true
+            p.score := scoreOf(p, atrNow)
+        }
+    }
+}
+
+func rsiEvent(array<string> out, RsiState s, string code, int trendNow, float atrNow, float rsiNow, int score) {
+    bool confirmed = code == "rsibamm_confirmed" or code == "rsibamm_acceleration"
+    bool early = code == "rsibamm_trigger"
+    if wanted(s.dir, early, confirmed, score) {
+        string e = '{"id":"rsi:' + str.tostring(s.dir, "#") + ":" + str.tostring(s.extremeStamp, "#") + ":" + code + '","event":"' + code + '","pattern":"RSI BAMM","category":"rsibamm"'
+        e += ',"direction":"' + sideName(s.dir) + '","status":"' + s.status + '","trend":"' + trendName(trendNow) + '"'
+        e += ',"trigger_level":' + num(s.dir * s.trigLevel) + ',"confirmation_level":' + num(s.dir * s.level) + ',"stop_level":' + num(s.dir * s.stopLevel)
+        e += ',"c":' + num(s.dir * s.reactHigh) + ',"d":' + (s.stage >= 3 ? num(s.dir * s.finalExt) : "null")
+        e += ',"extension":' + num(s.ext) + ',"rsi":' + num(rsiNow) + ',"score":' + str.tostring(score, "#") + ',"rsi_bamm":"' + s.status + '"'
+        e += ',"confirmed":' + (confirmed ? "true" : "false") + "}"
+        array.push(out, e)
+    }
+}
+
+func rsiScore(RsiState s, int trendNow) {
+    int v = wRsi
+    if s.patternOk {
+        v += wFib
+    }
+    if trendNow == s.dir {
+        v += wTrend
+    }
+    return math.min(v, 100)
+}
+
+// ---------------------------------------------------------------- RSI BAMM state machine
+// Stages: 1 in extreme zone, 2 trigger bar set / reaction, 3 final phase, 4 confirmed
+func rsiStep(RsiState s, array<Pattern> arr, array<string> out, Flags f, float r, float rsiNow, float loU, float hiU, float clU, float prevHiU, float prevLoU, float recentLo, float os, float mid, int now, int stamp, float atrNow, int trendNow) {
+    if s.stage == 0 {
+        if r < os {
+            rsiStartZone(s, r, loU, now, stamp, false)
+        }
+    } else if s.stage == 1 {
+        if loU < s.extreme {
+            s.extreme := loU
+            s.extremeBar := now
+        }
+        if r < os {
+            s.zoneBars += 1
+            rsiTrack(s, r, rsiSwing)
+        } else {
+            // RSI left the extreme zone: complex (W) structures qualify, impulsive ones do not.
+            // A trough still being formed when RSI leaves the zone counts as well.
+            int total = s.troughs
+            if s.falling {
+                total += 1
+            }
+            if total >= 2 and s.zoneBars >= complexBars {
+                s.stage := 2
+                s.trigBar := now
+                s.trigLevel := loU
+                s.ext := now == s.extremeBar ? 1.618 : 1.13
+                s.reactHigh := hiU
+                s.reactBar := now
+                s.hlPrice := na
+                s.since := now
+                s.status := "2: Trigger bar set, awaiting 50 retest"
+                if s.dir == 1 {
+                    f.trigBull := true
+                } else {
+                    f.trigBear := true
+                }
+                rsiEvent(out, s, "rsibamm_trigger", trendNow, atrNow, rsiNow, rsiScore(s, trendNow))
+            } else {
+                rsiReset(s, "Impulsive reading ignored")
+            }
+        }
+    } else if s.stage == 2 {
+        if hiU > s.reactHigh {
+            s.reactHigh := hiU
+            s.reactBar := now
+        }
+        if r >= mid {
+            s.midDone := true
+        }
+        // Higher low inside the reaction, used as the second point of the short-term trendline.
+        if prevLoU > s.extreme and loU > prevLoU and now - 1 > s.extremeBar and now - 1 <= s.reactBar {
+            if na(s.hlPrice) {
+                s.hlPrice := prevLoU
+                s.hlBar := now - 1
+            } else if prevLoU > s.hlPrice {
+                s.hlPrice := prevLoU
+                s.hlBar := now - 1
+            }
+        }
+        if not s.midDone and r < os {
+            // No 50 retest yet: the complex structure is still developing.
+            rsiStartZone(s, r, loU, now, stamp, true)
+        } else if s.midDone {
+            bool brk = false
+            if not na(s.hlPrice) {
+                float slope = (s.hlPrice - s.extreme) / (s.hlBar - s.extremeBar)
+                brk := clU < s.extreme + slope * (now - s.extremeBar) and now > s.reactBar
+            } else {
+                brk := clU < recentLo and now > s.reactBar
+            }
+            if brk {
+                s.stage := 3
+                s.broke := true
+                s.finalExt := loU
+                s.since := now
+                float xa = s.reactHigh - s.extreme
+                s.level := s.reactHigh - s.ext * xa
+                s.stopLevel := s.reactHigh - (s.ext > 1.5 ? 2.0 : 1.618) * xa
+                s.status := "5: Final divergence phase"
+            }
+        }
+        if s.stage == 2 and now - s.since > rsiMaxWait {
+            rsiReset(s, "Expired in reaction phase")
+        }
+    }
+    if s.stage == 3 {
+        s.finalExt := math.min(s.finalExt, loU)
+        if loU <= s.level {
+            s.lowTested := true
+        }
+        if r <= os + retestTol {
+            if not s.inRetest {
+                s.inRetest := true
+                s.retestBars := 0
+                s.retestMin := r
+            }
+            s.retestBars += 1
+            s.retestMin := math.min(s.retestMin, r)
+            s.retested := true
+        }
+        int conv = converge(arr, s.dir, s.level, 0.25 * atrNow, s.trigBar)
+        s.patternOk := conv > 0
+        bool failedDiv = s.retested and r < s.minRsi
+        bool slow = s.inRetest and s.retestBars > impulseBars
+        bool violated = clU < s.stopLevel
+        if failedDiv or slow or violated {
+            string why = violated ? "FAILED: price beyond stop projection" : failedDiv ? "FAILED: RSI broke the prior reading" : "FAILED: retest not impulsive"
+            s.status := why
+            f.fail := true
+            rsiEvent(out, s, "rsibamm_failed", trendNow, atrNow, rsiNow, rsiScore(s, trendNow))
+            rsiReset(s, why)
+        } else if s.inRetest and r > os {
+            // RSI turned back out of the extreme: test the price side of the divergence.
+            bool extensionPath = s.lowTested and loU >= s.stopLevel and s.extreme > s.level
+            bool priceOk = extensionPath or conv == 1
+            if priceOk and r > s.retestMin {
+                s.stage := 4
+                s.confBar := now
+                s.patternOk := conv > 0
+                s.status := conv > 0 ? "CONFIRMED with harmonic pattern (high confluence)" : "CONFIRMED, no harmonic pattern yet"
+                s.accPeak := r
+                s.accDip := r
+                s.accArmed := false
+                if conv > 0 {
+                    markConfluence(arr, s.dir, s.trigBar, atrNow)
+                }
+                if s.dir == 1 {
+                    f.confBull := true
+                    f.buy := f.buy or conv > 0
+                } else {
+                    f.confBear := true
+                    f.sell := f.sell or conv > 0
+                }
+                rsiEvent(out, s, "rsibamm_confirmed", trendNow, atrNow, rsiNow, rsiScore(s, trendNow))
+            } else {
+                s.inRetest := false
+            }
+        }
+        if s.stage == 3 and now - s.since > rsiMaxWait {
+            rsiReset(s, "Expired in final phase")
+        }
+    } else if s.stage == 4 and now > s.confBar {
+        // Reversal Acceleration Trigger: W-type pause above the limit, then a new RSI high.
+        if clU < s.stopLevel {
+            s.status := "FAILED after confirmation"
+            f.fail := true
+            rsiEvent(out, s, "rsibamm_failed", trendNow, atrNow, rsiNow, rsiScore(s, trendNow))
+            rsiReset(s, "FAILED after confirmation")
+        } else if r > os and s.accArmed and r > s.accPeak {
+            s.status := "Acceleration trigger"
+            rsiEvent(out, s, "rsibamm_acceleration", trendNow, atrNow, rsiNow, rsiScore(s, trendNow))
+            rsiReset(s, "Completed with acceleration")
+        } else if r <= os or now - s.confBar > 20 {
+            rsiReset(s, "Completed")
+        } else {
+            if r > s.accPeak and not s.accArmed {
+                s.accPeak := r
+            }
+            if s.accPeak - r >= rsiSwing {
+                s.accArmed := true
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Main: closed bars only
+bool pivHigh = false
+bool pivLow = false
+if bar_index >= leftLen + rightLen {
+    pivHigh := true
+    pivLow := true
+    int i = 0
+    while i <= leftLen + rightLen {
+        if i < rightLen {
+            if high[i] > high[rightLen] {
+                pivHigh := false
+            }
+            if low[i] < low[rightLen] {
+                pivLow := false
+            }
+        } else if i > rightLen {
+            if high[i] >= high[rightLen] {
+                pivHigh := false
+            }
+            if low[i] <= low[rightLen] {
+                pivLow := false
+            }
+        }
+        i += 1
+    }
+}
+
+bool majHigh = false
+bool majLow = false
+if bar_index >= 2 * majorLen {
+    majHigh := true
+    majLow := true
+    int j = 0
+    while j <= 2 * majorLen {
+        if j < majorLen {
+            if high[j] > high[majorLen] {
+                majHigh := false
+            }
+            if low[j] < low[majorLen] {
+                majLow := false
+            }
+        } else if j > majorLen {
+            if high[j] >= high[majorLen] {
+                majHigh := false
+            }
+            if low[j] <= low[majorLen] {
+                majLow := false
+            }
+        }
+        j += 1
+    }
+}
+
+bool minHigh = false
+bool minLow = false
+if bar_index >= 4 {
+    minHigh := high[2] > high[3] and high[2] > high[4] and high[2] >= high[1] and high[2] >= high
+    minLow := low[2] < low[3] and low[2] < low[4] and low[2] <= low[1] and low[2] <= low
+}
+
+// Lowest low / highest high of the bars before this one (trendline fallback).
+float recentLow = prevLow
+float recentHigh = prevHigh
+int k = 2
+while k <= trendBreakBars {
+    recentLow := math.min(recentLow, nz(low[k], recentLow))
+    recentHigh := math.max(recentHigh, nz(high[k], recentHigh))
+    k += 1
+}
+
+if barstate.isconfirmed {
+    // ----- Predominant trend from major swing structure
+    if majHigh {
+        array.push(majHighs, high[majorLen])
+        if array.length(majHighs) > 2 {
+            array.shift(majHighs)
+        }
+    }
+    if majLow {
+        array.push(majLows, low[majorLen])
+        if array.length(majLows) > 2 {
+            array.shift(majLows)
+        }
+    }
+    if array.length(majHighs) == 2 and array.length(majLows) == 2 {
+        float h0 = array.get(majHighs, 0)
+        float h1 = array.get(majHighs, 1)
+        float l0 = array.get(majLows, 0)
+        float l1 = array.get(majLows, 1)
+        if h1 > h0 and l1 > l0 {
+            trend := 1
+        } else if h1 < h0 and l1 < l0 {
+            trend := -1
+        } else {
+            trend := 0
+        }
+        // A decisive close through the latest opposing swing ends the trend.
+        if trend == 1 and close < l1 {
+            trend := 0
+        }
+        if trend == -1 and close > h1 {
+            trend := 0
+        }
+    }
+
+    // ----- Swings
+    if minHigh {
+        addPivot(minor, bar_index - 2, time[2], high[2], 1, 0.0, 1, 60)
+    }
+    if minLow {
+        addPivot(minor, bar_index - 2, time[2], low[2], -1, 0.0, 1, 60)
+    }
+    float minMove = math.max(atrMult * atr, minPct / 100.0 * close)
+    bool newHigh = false
+    bool newLow = false
+    bool highFirst = false
+    if array.length(zz) > 0 {
+        Pivot tail = array.get(zz, array.length(zz) - 1)
+        highFirst := tail.dir == 1
+    }
+    if pivHigh and highFirst {
+        newHigh := addPivot(zz, bar_index - rightLen, time[rightLen], high[rightLen], 1, minMove, minBars, 30)
+    }
+    if pivLow {
+        newLow := addPivot(zz, bar_index - rightLen, time[rightLen], low[rightLen], -1, minMove, minBars, 30)
+    }
+    if pivHigh and not highFirst {
+        newHigh := addPivot(zz, bar_index - rightLen, time[rightLen], high[rightLen], 1, minMove, minBars, 30)
+    }
+
+    // ----- New candidates from the latest confirmed swing
+    if (newHigh or newLow) and bar_index >= last_bar_index - lookback {
+        float fiveSlack = strictFiveO ? 0.0 : tol
+        array<Pattern> fresh = array.new<Pattern>(0)
+        if onFiveO {
+            array.push(fresh, tryFiveO(zz, fiveSlack, needOrigin))
+        }
+        if onRecip {
+            Pattern rc = tryLegs(2, zz, tol)
+            if not recipNeedsTrend or trend == rc.dir {
+                array.push(fresh, rc)
+            }
+        }
+        if onAbcd {
+            array.push(fresh, tryLegs(3, zz, tol))
+        }
+        if onBat {
+            array.push(fresh, tryXabc(4, zz, 0.382 + tol + 0.0000001, 0.50 + tol, 0.886, 1.618, 2.618, tol))
+        }
+        if onAltBat {
+            array.push(fresh, tryXabc(5, zz, 0.0, 0.382 + tol, 1.13, 2.0, 3.618, tol))
+        }
+        if onStd {
+            array.push(fresh, tryXabc(6, zz, gartB - tol, gartB + tol, gartD, gartBcMin, gartBcMax, tol))
+            array.push(fresh, tryXabc(7, zz, flyB - tol, flyB + tol, flyD, flyBcMin, flyBcMax, tol))
+            array.push(fresh, tryXabc(8, zz, crabBMin - tol, crabBMax + tol, crabD, crabBcMin, crabBcMax, tol))
+            array.push(fresh, tryXabc(9, zz, deepB - tol, deepB + tol, crabD, 2.0, 3.618, tol))
+        }
+        if onHiw {
+            array.push(fresh, tryImpulse(zz, tol, needOrigin))
+        }
+        if onFailWave {
+            array.push(fresh, tryFailedWave(zz))
+        }
+        for c in fresh {
+            if c.stage == 1 {
+                Pivot tip = array.get(zz, array.length(zz) - 1)
+                if bar_index - tip.bar < 500 {
+                    int firstBar = c.n == 5 ? c.ob : c.n == 4 ? math.min(c.xb, c.ab) : math.min(c.ab, c.bb)
+                    if c.kind == 10 {
+                        firstBar := c.ob
+                    }
+                    if tip.bar - firstBar <= maxSpan {
+                        if register(pats, c, bar_index, trend) {
+                            c.score := scoreOf(c, atr)
+                            patternEvent(events, c, "developing", c.dir, false, na, atr, trend, "n/a")
+                        } else {
+                            c.score := scoreOf(c, atr)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ----- Life cycle of every tracked pattern
+    int idx = 0
+    while idx < array.length(pats) {
+        Pattern p = array.get(pats, idx)
+        idx += 1
+        if p.stage >= 6 {
+            continue
+        }
+        int d = p.dir
+        float loU = d == 1 ? low : -high
+        float hiU = d == 1 ? high : -low
+        float clU = d * close
+        float prevHiU = d == 1 ? prevHigh : -prevLow
+        // Include the bars between the last pivot and its confirmation.
+        float reachU = loU
+        float topU = hiU
+        if p.born == bar_index {
+            int back = bar_index - p.cb - 1
+            int m = 1
+            while m <= back and m < 500 {
+                reachU := math.min(reachU, d == 1 ? low[m] : -high[m])
+                topU := math.max(topU, d == 1 ? high[m] : -low[m])
+                m += 1
+            }
+        }
+        string rsiText = d == 1 ? bullRsi.status : bearRsi.status
+
+        if p.stage <= 2 {
+            if topU > p.anchor and reachU > p.near {
+                p.stage := 7
+                continue
+            }
+            if bar_index - p.born > maxWait {
+                p.stage := 7
+                continue
+            }
+        }
+
+        // BAMM: the CD leg exceeds B and travels toward D.
+        if onBamm and (p.kind == 3 or p.kind == 4) and p.stage <= 3 and not p.bamm {
+            float bU = d * p.bp
+            float test = bammOnClose ? clU : reachU
+            float targetU = d * p.bammTarget
+            if test < bU and reachU > targetU {
+                p.bamm := true
+                p.score := scoreOf(p, atr)
+                if d == 1 {
+                    flags.bammDown := true
+                } else {
+                    flags.bammUp := true
+                }
+                patternEvent(events, p, "bamm_trigger", -d, true, p.bammTarget, atr, trend, rsiText)
+            }
+        }
+        if p.bamm and not p.bammDone and reachU <= d * p.bammTarget {
+            p.bammDone := true
+            patternEvent(events, p, "bamm_target", -d, true, p.bammTarget, atr, trend, rsiText)
+        }
+
+        if p.stage == 1 and reachU <= p.near + approachAtr * atr and reachU > p.near {
+            p.stage := 2
+            patternEvent(events, p, "approaching", d, false, na, atr, trend, rsiText)
+        }
+        if p.stage <= 2 and reachU <= p.near {
+            p.stage := 3
+            p.dExt := reachU
+            p.dBar := bar_index
+            // A wick can enter and leave on one bar, so the entry is reported even if
+            // the same bar goes on to complete the zone.
+            if reachU > p.far and p.kind != 10 {
+                p.score := scoreOf(p, atr)
+                patternEvent(events, p, "prz_entered", d, false, na, atr, trend, rsiText)
+            }
+        }
+        if p.stage >= 3 and p.stage <= 5 {
+            if reachU < p.dExt {
+                p.dExt := reachU
+                p.dBar := bar_index
+            }
+        }
+        // Completion: every number in the PRZ has been tested. An impulse wave is
+        // complete once it reaches its 1.618 minimum.
+        if p.stage == 3 and (reachU <= p.far or p.kind == 10) {
+            p.stage := 4
+            p.doneBar := bar_index
+            p.wasTested := true
+            // Smaller ab=cd within the CD leg of a 5-0.
+            if p.kind == 1 {
+                float mb = na
+                float mc = na
+                for q in minor {
+                    if q.bar > p.cb {
+                        float qu = d * q.price
+                        if q.dir == -d {
+                            if na(mb) {
+                                mb := qu
+                            }
+                        } else if not na(mb) {
+                            if na(mc) {
+                                mc := qu
+                            } else if qu > mc {
+                                mc := qu
+                            }
+                        }
+                    }
+                }
+                if not na(mb) and not na(mc) {
+                    float small = mc - (d * p.cp - mb)
+                    p.smallOk := within(small, p.far, p.near, 0.25 * atr)
+                }
+            }
+            // Other structures that converge with this PRZ.
+            for q in pats {
+                if q.dir == d and q.stage >= 3 and q.stage <= 5 {
+                    if q.near >= p.far - 0.25 * atr and q.far <= p.near + 0.25 * atr {
+                        if q.kind == 10 and p.kind != 10 {
+                            p.hiwOk := true
+                        }
+                        if q.kind == 2 and p.kind != 2 and p.kind != 1 {
+                            p.recipOk := true
+                        }
+                    }
+                }
+            }
+            p.score := scoreOf(p, atr)
+            if d == 1 {
+                flags.doneBull := true
+            } else {
+                flags.doneBear := true
+            }
+            patternEvent(events, p, "completed", d, false, na, atr, trend, rsiText)
+        }
+
+        // Price confirmation: close back out of the PRZ beyond the previous bar's extreme.
+        bool eligible = p.stage == 4 or (not fullTest and p.stage == 3)
+        if eligible and clU > p.near and clU > prevHiU and clU > d * open {
+            p.stage := 5
+            p.rejectOk := true
+            p.score := scoreOf(p, atr)
+            if d == 1 {
+                flags.buy := true
+            } else {
+                flags.sell := true
+            }
+            patternEvent(events, p, "price_confirmed", d, true, na, atr, trend, rsiText)
+        }
+
+        // Violation: a decisive close beyond the PRZ is information in its own right.
+        float failLine = p.far - failAtr * atr
+        bool hardBreak = clU < failLine
+        if p.stage >= 3 and p.stage <= 5 and hardBreak {
+            p.stage := 6
+            flags.fail := true
+            float target = na
+            if p.kind == 1 and p.wasTested {
+                target := d * (d * p.cp - 0.886 * (d * p.cp - d * p.bp))
+            }
+            patternEvent(events, p, "failed", d, false, target, atr, trend, rsiText)
+        } else if p.stage == 1 or p.stage == 2 {
+            if topU > p.anchor {
+                p.stage := 7
+            }
+        }
+        // Finished patterns stop being monitored after the waiting period.
+        if (p.stage == 4 or p.stage == 3) and bar_index - p.dBar > maxWait {
+            p.stage := 7
+        }
+    }
+
+    // ----- RSI BAMM
+    if onRsiBamm and not na(rsi) {
+        rsiStep(bullRsi, pats, events, flags, rsi, rsi, low, high, close, prevHigh, prevLow, recentLow, rsiOS, rsiMid, bar_index, time, atr, trend)
+        rsiStep(bearRsi, pats, events, flags, 100.0 - rsi, rsi, -high, -low, -close, -prevLow, -prevHigh, -recentHigh, 100.0 - rsiOB, 100.0 - rsiMid, bar_index, time, atr, trend)
+    }
+
+    // ----- Trim memory
+    while array.length(pats) > 60 {
+        array.shift(pats)
+    }
+
+    // ----- One alert per bar carrying every event of this bar
+    if array.length(events) > 0 {
+        string body = ""
+        int sent = 0
+        for e in events {
+            if sent < 6 {
+                if sent > 0 {
+                    body += ","
+                }
+                body += e
+                sent += 1
+            }
+        }
+        string msg = '{"v":1,"symbol":"' + syminfo.ticker + '","timeframe":"' + interval.interval + '","time":' + str.tostring(time, "#") + ',"close":' + num(close) + ',"url":"' + chartUrl + '","dropped":' + str.tostring(array.length(events) - sent, "#") + ',"events":[' + body + "]}"
+        alert(msg)
+    }
+}
+
+// ---------------------------------------------------------------- Markers (fixed at bar close)
+plotshape(showMarks and flags.buy, title="BUY (confirmed)", text="BUY", shape=shape.labelup, location=location.belowbar, color=color.green, textcolor=color.white, size=size.small)
+plotshape(showMarks and flags.sell, title="SELL (confirmed)", text="SELL", shape=shape.labeldown, location=location.abovebar, color=color.red, textcolor=color.white, size=size.small)
+plotshape(showMarks and flags.doneBull, title="Bullish PRZ complete", shape=shape.diamond, location=location.belowbar, color=color.teal, size=size.tiny)
+plotshape(showMarks and flags.doneBear, title="Bearish PRZ complete", shape=shape.diamond, location=location.abovebar, color=color.purple, size=size.tiny)
+plotshape(showBamm and flags.bammUp, title="Bullish BAMM breakout", text="BAMM", shape=shape.triangleup, location=location.belowbar, color=color.lime, textcolor=color.lime, size=size.tiny)
+plotshape(showBamm and flags.bammDown, title="Bearish BAMM breakdown", text="BAMM", shape=shape.triangledown, location=location.abovebar, color=color.fuchsia, textcolor=color.fuchsia, size=size.tiny)
+plotshape(showRsiLv and flags.trigBull, title="Bullish RSI BAMM trigger bar", text="T", shape=shape.circle, location=location.belowbar, color=color.aqua, textcolor=color.aqua, size=size.tiny)
+plotshape(showRsiLv and flags.trigBear, title="Bearish RSI BAMM trigger bar", text="T", shape=shape.circle, location=location.abovebar, color=color.orange, textcolor=color.orange, size=size.tiny)
+plotshape(showRsiLv and flags.confBull, title="Bullish RSI BAMM confirmation", text="RSI+", shape=shape.flag, location=location.belowbar, color=color.green, textcolor=color.green, size=size.small)
+plotshape(showRsiLv and flags.confBear, title="Bearish RSI BAMM confirmation", text="RSI-", shape=shape.flag, location=location.abovebar, color=color.red, textcolor=color.red, size=size.small)
+plotshape(showFailed and flags.fail, title="Failed setup", shape=shape.xcross, location=location.abovebar, color=color.gray, size=size.tiny)
+
+// Static-message fallback for alerts, if dynamic alert() messages are unavailable.
+alertcondition(flags.buy, title="HT2 BUY confirmed", message='{"v":1,"static":true,"events":[{"event":"price_confirmed","direction":"Bullish","pattern":"Harmonic setup","confirmed":true}]}')
+alertcondition(flags.sell, title="HT2 SELL confirmed", message='{"v":1,"static":true,"events":[{"event":"price_confirmed","direction":"Bearish","pattern":"Harmonic setup","confirmed":true}]}')
+alertcondition(flags.doneBull, title="HT2 Bullish PRZ complete", message='{"v":1,"static":true,"events":[{"event":"completed","direction":"Bullish","pattern":"Harmonic setup","confirmed":false}]}')
+alertcondition(flags.doneBear, title="HT2 Bearish PRZ complete", message='{"v":1,"static":true,"events":[{"event":"completed","direction":"Bearish","pattern":"Harmonic setup","confirmed":false}]}')
+alertcondition(flags.confBull, title="HT2 Bullish RSI BAMM", message='{"v":1,"static":true,"events":[{"event":"rsibamm_confirmed","category":"rsibamm","direction":"Bullish","pattern":"RSI BAMM","confirmed":true}]}')
+alertcondition(flags.confBear, title="HT2 Bearish RSI BAMM", message='{"v":1,"static":true,"events":[{"event":"rsibamm_confirmed","category":"rsibamm","direction":"Bearish","pattern":"RSI BAMM","confirmed":true}]}')
+alertcondition(flags.bammUp, title="HT2 Bullish BAMM", message='{"v":1,"static":true,"events":[{"event":"bamm_trigger","direction":"Bullish","pattern":"BAMM","confirmed":true}]}')
+alertcondition(flags.bammDown, title="HT2 Bearish BAMM", message='{"v":1,"static":true,"events":[{"event":"bamm_trigger","direction":"Bearish","pattern":"BAMM","confirmed":true}]}')
+alertcondition(flags.fail, title="HT2 Setup failed", message='{"v":1,"static":true,"events":[{"event":"failed","pattern":"Harmonic setup","confirmed":false}]}')
+
+// ---------------------------------------------------------------- Drawings (rebuilt on the last bar)
+static array<line> dLines = array.new<line>(0)
+static array<label> dLabels = array.new<label>(0)
+static array<box> dBoxes = array.new<box>(0)
+static table panel = table.new(position.top_right, 2, 11, bgcolor=color.new(color.black, 0.75), border_color=color.gray, border_width=1)
+
+func seg(array<line> ls, int x1, float y1, int x2, float y2, color c, string st, int w) {
+    array.push(ls, line.new(x1, y1, x2, y2, color=c, style=st, width=w))
+}
+
+func tag(array<label> lb, int x, float y, string txt, color c) {
+    array.push(lb, label.new(x, y, txt, style=label.style_none, textcolor=c, size=size.small))
+}
+
+func drawPattern(Pattern p, array<line> ls, array<label> lb, array<box> bx, int now, bool provisional) {
+    int d = p.dir
+    bool dead = p.stage >= 6
+    color base = dead ? color.gray : d == 1 ? color.green : color.purple
+    string st = dead ? line.style_dotted : (p.stage <= 3 or provisional) ? line.style_dashed : line.style_solid
+    int w = p.stage == 5 ? 2 : 1
+    int lastBar = p.cb
+    float lastPrice = p.cp
+    // For impulse waves the swing sequence ends at B.
+    if p.kind == 10 {
+        seg(ls, p.ob, p.op, p.xb, p.xp, base, st, w)
+        seg(ls, p.xb, p.xp, p.ab, p.ap, base, st, w)
+        seg(ls, p.ab, p.ap, p.bb, p.bp, base, st, w)
+        lastBar := p.bb
+        lastPrice := p.bp
+    } else if p.kind == 11 {
+        seg(ls, p.xb, p.xp, p.ab, p.ap, base, st, w)
+        seg(ls, p.ab, p.ap, p.bb, p.bp, base, st, w)
+    } else {
+        if p.n == 5 {
+            seg(ls, p.ob, p.op, p.xb, p.xp, base, st, w)
+        }
+        if p.n >= 4 {
+            seg(ls, p.xb, p.xp, p.ab, p.ap, base, st, w)
+        }
+        seg(ls, p.ab, p.ap, p.bb, p.bp, base, st, w)
+        seg(ls, p.bb, p.bp, p.cb, p.cp, base, st, w)
+    }
+    int dBarShown = now + 5
+    float dPrice = d * p.near
+    if p.stage >= 3 and p.stage <= 6 {
+        dBarShown := p.dBar
+        dPrice := d * p.dExt
+    }
+    if p.stage != 7 {
+        seg(ls, lastBar, lastPrice, dBarShown, dPrice, base, line.style_dashed, 1)
+    }
+    if showPrz and not dead {
+        int right = math.max(dBarShown, now) + 8
+        float top = priceHi(p)
+        float bottom = priceLo(p)
+        if top == bottom {
+            top := top + 0.05 * atr
+            bottom := bottom - 0.05 * atr
+        }
+        array.push(bx, box.new(lastBar, top, right, bottom, border_color=color.new(base, 0.6), border_width=1, bgcolor=color.new(base, p.stage >= 4 ? 0.25 : 0.12)))
+    }
+    if showSwings {
+        if p.kind == 10 {
+            tag(lb, p.ob, p.op, "0", base)
+            tag(lb, p.xb, p.xp, "X", base)
+            tag(lb, p.ab, p.ap, "A", base)
+            tag(lb, p.bb, p.bp, "B", base)
+            tag(lb, dBarShown, dPrice, "C", base)
+        } else if p.kind == 11 {
+            tag(lb, p.ab, p.ap, "X", base)
+            tag(lb, p.bb, p.bp, "A", base)
+            tag(lb, dBarShown, dPrice, "B", base)
+        } else {
+            if p.n == 5 {
+                tag(lb, p.ob, p.op, "0", base)
+            }
+            if p.n >= 4 {
+                tag(lb, p.xb, p.xp, "X", base)
+            }
+            tag(lb, p.ab, p.ap, "A", base)
+            tag(lb, p.bb, p.bp, "B", base)
+            tag(lb, p.cb, p.cp, "C", base)
+            tag(lb, dBarShown, dPrice, "D", base)
+        }
+    }
+    string txt = ""
+    if showNames {
+        txt := (provisional ? "Provisional " : "") + sideName(d) + " " + kindName(p.kind)
+        if p.at886 {
+            txt += " @0.886"
+        }
+        if p.stage == 6 {
+            txt := "X FAILED " + txt
+        }
+    }
+    if showRatios {
+        txt += " | " + ratioText(p)
+    }
+    if txt != "" {
+        float ly = d == 1 ? priceLo(p) - 0.6 * atr : priceHi(p) + 0.6 * atr
+        tag(lb, math.max(lastBar, dBarShown - 3), ly, txt, base)
+    }
+    if showBamm and p.bamm and not dead {
+        seg(ls, p.bb, p.bp, now + 5, p.bp, color.yellow, line.style_dotted, 1)
+        seg(ls, p.cb, p.bammTarget, now + 5, p.bammTarget, color.yellow, line.style_solid, 1)
+        tag(lb, now + 5, p.bammTarget, "BAMM target " + px(p.bammTarget), color.yellow)
+    }
+}
+
+func drawRsi(RsiState s, array<line> ls, array<label> lb, int now) {
+    if s.stage >= 2 {
+        seg(ls, s.trigBar, s.dir * s.trigLevel, now + 5, s.dir * s.trigLevel, color.aqua, line.style_dashed, 1)
+        tag(lb, now + 5, s.dir * s.trigLevel, "RSI trigger " + px(s.dir * s.trigLevel), color.aqua)
+    }
+    if s.stage >= 3 {
+        seg(ls, s.trigBar, s.dir * s.level, now + 5, s.dir * s.level, color.orange, line.style_solid, 1)
+        tag(lb, now + 5, s.dir * s.level, "RSI confirm " + rt(s.ext) + " @ " + px(s.dir * s.level), color.orange)
+    }
+}
+
+if barstate.islast {
+    for l in dLines {
+        line.delete(l)
+    }
+    for g in dLabels {
+        label.delete(g)
+    }
+    for q in dBoxes {
+        box.delete(q)
+    }
+    array.clear(dLines)
+    array.clear(dLabels)
+    array.clear(dBoxes)
+
+    // Newest first. One drawing per direction and completion swing avoids stacked patterns.
+    int shown = 0
+    int at = array.length(pats) - 1
+    array<string> seen = array.new<string>(0)
+    Pattern lead = blank(0, 1)
+    bool haveLead = false
+    while at >= 0 and shown < maxDrawn {
+        Pattern p = array.get(pats, at)
+        at -= 1
+        bool visible = p.stage <= 5 and (showDeveloping or p.stage >= 3)
+        if p.stage == 6 {
+            visible := showFailed
+        }
+        if visible {
+            string key = str.tostring(p.dir, "#") + "/" + str.tostring(p.cb, "#")
+            if not array.includes(seen, key) {
+                array.push(seen, key)
+                drawPattern(p, dLines, dLabels, dBoxes, bar_index, false)
+                shown += 1
+                if not haveLead and p.stage <= 5 {
+                    lead := p
+                    haveLead := true
+                }
+            }
+        }
+    }
+
+    // Provisional 5-0 / Alternate Bat / Bat using the unconfirmed extreme as C. Never alerted.
+    if showDeveloping and array.length(zz) > 0 {
+        Pivot tail = array.get(zz, array.length(zz) - 1)
+        int want = -tail.dir
+        int back = math.min(bar_index - tail.bar - 1, 400)
+        if back >= 1 {
+            float best = want == 1 ? high : low
+            int bestAt = 0
+            int m = 1
+            while m <= back {
+                float v = want == 1 ? high[m] : low[m]
+                if want * (v - best) > 0 {
+                    best := v
+                    bestAt := m
+                }
+                m += 1
+            }
+            array<Pivot> tmp = array.copy(zz)
+            array.push(tmp, Pivot.new(bar_index - bestAt, time, best, want))
+            Pattern pv = tryFiveO(tmp, strictFiveO ? 0.0 : tol, needOrigin)
+            if pv.stage != 1 or not onFiveO {
+                pv := tryXabc(5, tmp, 0.0, 0.382 + tol, 1.13, 2.0, 3.618, tol)
+            }
+            if pv.stage != 1 or (pv.kind == 5 and not onAltBat) {
+                pv := tryXabc(4, tmp, 0.382 + tol + 0.0000001, 0.50 + tol, 0.886, 1.618, 2.618, tol)
+            }
+            if pv.stage == 1 and (pv.kind != 4 or onBat) {
+                drawPattern(pv, dLines, dLabels, dBoxes, bar_index, true)
+            }
+        }
+    }
+
+    if showRsiLv {
+        drawRsi(bullRsi, dLines, dLabels, bar_index)
+        drawRsi(bearRsi, dLines, dLabels, bar_index)
+    }
+
+    if showPanel {
+        table.cell(panel, 0, 0, "Symbol", textcolor=color.silver)
+        table.cell(panel, 1, 0, syminfo.ticker, textcolor=color.white)
+        table.cell(panel, 0, 1, "Timeframe", textcolor=color.silver)
+        table.cell(panel, 1, 1, interval.interval, textcolor=color.white)
+        table.cell(panel, 0, 2, "Trend", textcolor=color.silver)
+        table.cell(panel, 1, 2, trendName(trend), textcolor=trend == 1 ? color.green : trend == -1 ? color.red : color.white)
+        table.cell(panel, 0, 3, "Pattern", textcolor=color.silver)
+        table.cell(panel, 1, 3, haveLead ? kindName(lead.kind) : "None", textcolor=color.white)
+        table.cell(panel, 0, 4, "Direction", textcolor=color.silver)
+        table.cell(panel, 1, 4, haveLead ? sideName(lead.dir) + (lead.trendAt == 0 ? "" : lead.trendOk ? " (with trend)" : " (counter-trend)") : "-", textcolor=color.white)
+        table.cell(panel, 0, 5, "Status", textcolor=color.silver)
+        table.cell(panel, 1, 5, haveLead ? stageName(lead.stage) : "-", textcolor=color.white)
+        table.cell(panel, 0, 6, "PRZ", textcolor=color.silver)
+        table.cell(panel, 1, 6, haveLead ? px(priceLo(lead)) + " - " + px(priceHi(lead)) : "-", textcolor=color.white)
+        table.cell(panel, 0, 7, "Fibonacci", textcolor=color.silver)
+        table.cell(panel, 1, 7, haveLead ? ratioText(lead) : "-", textcolor=color.white)
+        table.cell(panel, 0, 8, "Score (not a probability)", textcolor=color.silver)
+        table.cell(panel, 1, 8, haveLead ? str.tostring(lead.score, "#") + " = " + factorText(lead, atr) : "-", textcolor=color.white)
+        table.cell(panel, 0, 9, "RSI BAMM", textcolor=color.silver)
+        table.cell(panel, 1, 9, "Bull: " + bullRsi.status + " / Bear: " + bearRsi.status, textcolor=color.white)
+        table.cell(panel, 0, 10, "Signal", textcolor=color.silver)
+        table.cell(panel, 1, 10, haveLead ? (lead.stage == 5 ? (lead.dir == 1 ? "BUY confirmed" : "SELL confirmed") : "Not confirmed") : "-", textcolor=color.white)
+    }
+}
